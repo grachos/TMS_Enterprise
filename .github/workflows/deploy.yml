@@ -1,0 +1,93 @@
+name: Deploy TMS Enterprise
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Entorno de despliegue'
+        type: choice
+        options:
+          - production
+          - staging
+        default: production
+
+env:
+  NODE_VERSION: '18'
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Backend tests
+        run: |
+          cd backend
+          npm ci
+          npm test
+
+      - name: Frontend tests
+        run: |
+          cd frontend
+          npm ci
+          npx vitest run
+
+  deploy:
+    name: Deploy
+    needs: test
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Build frontend
+        run: |
+          cd frontend
+          npm ci
+          npm run build
+
+      - name: Deploy via rsync
+        uses: burnett01/rsync-deployments@7.0.1
+        with:
+          switches: -avzr --delete --exclude='node_modules' --exclude='.env' --exclude='logs' --exclude='uploads' --exclude='tests' --exclude='.git'
+          path: .
+          remote_path: /var/www/tms
+          remote_host: ${{ secrets.HOSTINGER_HOST }}
+          remote_port: ${{ secrets.HOSTINGER_PORT || '22' }}
+          remote_user: ${{ secrets.HOSTINGER_USER }}
+          remote_key: ${{ secrets.HOSTINGER_SSH_KEY }}
+
+      - name: Install deps & migrate
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.HOSTINGER_HOST }}
+          username: ${{ secrets.HOSTINGER_USER }}
+          key: ${{ secrets.HOSTINGER_SSH_KEY }}
+          port: ${{ secrets.HOSTINGER_PORT || '22' }}
+          script: |
+            cd /var/www/tms/backend
+            npm install --omit=dev
+            npm run migrate
+            cd /var/www/tms/frontend
+            [ ! -d "dist" ] && mkdir -p dist
+            pm2 restart tms-backend || pm2 start server.js --name tms-backend
+            echo "Deploy completed at $(date)"

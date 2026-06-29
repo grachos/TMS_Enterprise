@@ -1,0 +1,15 @@
+node_modules/
+dist/
+build/
+.env
+.env.local
+*.log
+logs/
+uploads/*
+!uploads/.gitkeep
+backups/
+*.pid
+.DS_Store
+Thumbs.db
+coverage/
+.nyc_output/
